@@ -19,7 +19,7 @@ svg:not(#sky){fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:roun
 #game:before{content:"";position:absolute;inset:48% 0 0;background:radial-gradient(#8474ed44 1px,transparent 1.4px) 0 0/10px 10px;mask-image:linear-gradient(105deg,black,transparent 26%, transparent 79%,black);opacity:.55}
 #home,#live,#sky,#cast{position:absolute;inset:0}
 #stage{position:absolute;top:calc(var(--top,420px) - 420px);height:420px;width:420px;transform-origin:bottom;pointer-events:none}
-#cast{width:420px;height:420px}
+#cast,#actors,#flares{position:absolute;inset:0;width:420px;height:420px}
 #sky{overflow:visible}
 #game.calm #sky{filter:hue-rotate(-37deg)}
 #game.calm #sky #sun stop:first-child{stop-color:white}
@@ -345,7 +345,7 @@ body[data-ready=yes] #opening{display:none}
  <div id="toast" hidden></div>
  <input id="file" type="file" hidden accept="audio/*,.flac,.mp3,.wav,.m4a,.ogg">
 </main>
-<script>const stageVersions={"3003.json":"75c1ebd93afe","2007.json":"afc186a30620","3005.json":"196a98d80d33","1002.json":"20362934bf1e","1003.json":"5fb6ba6928eb","1005.json":"31024499de41","100801.json":"377214995ba9","1010.json":"06d94720774c","1013.json":"0c1e0f9ae940","2003.json":"177a3994c615","2004.json":"a7b591523f43","2006.json":"257dcc212276","2008.json":"35172b37b9af","3004.json":"49cfcd2f7bb1","3007.json":"3babd801fb07","3009.json":"61de064db572","1008.json":"5a94abe2e294","3006.json":"cfc774e74f0e","1009.json":"d300fa7f5a76","take.mp3":"fcc37e7a7bdc","ballad.mp3":"54410005cabe","high.mp3":"86a4f65f5094","stars.mp3":"9648271bd5a0","stay.mp3":"3dc019a72b30","acoustic.mp3":"418b85266367","night.mp3":"9f94e0e5e767","moon.mp3":"010a4f21c8e9"};
+<script>const stageVersions={"3003.json":"0a63516f7cdb","2007.json":"f77fde780206","3005.json":"2b2ad32f7ec1","1002.json":"22b5fc70110e","1003.json":"5bf81d18c08f","1005.json":"92625f89e86e","100801.json":"b92605cbe22a","1010.json":"138e3c920080","1013.json":"083ff8949ac1","2003.json":"476d84e43af6","2004.json":"5a505a4007cc","2006.json":"0393ff7ca30c","2008.json":"8640ad382534","3004.json":"ea78c68da6f9","3007.json":"f29474e4fed2","3009.json":"a3f31038280c","1008.json":"8f303e4ba3a8","3006.json":"5eecbcad9709","1009.json":"f9f7bd19137f","take.mp3":"fcc37e7a7bdc","ballad.mp3":"54410005cabe","high.mp3":"86a4f65f5094","stars.mp3":"9648271bd5a0","stay.mp3":"3dc019a72b30","acoustic.mp3":"418b85266367","night.mp3":"9f94e0e5e767","moon.mp3":"010a4f21c8e9"};
 // The public site can be hosted in its own GitHub Pages project subdirectory.
 function stageURL(name){
   const version=stageVersions[name];
@@ -500,6 +500,7 @@ class Dancer {
     this.material=data.mat?readBytes(data.mat):new Uint8Array(this.index.length/3).fill(1);
     this.color=data.color?readBytes(data.color):new Uint8Array(this.index.length/3*4).fill(255);
     this.normal=data.normal?new Int8Array(readBytes(data.normal).buffer):null;
+    this.posedNormals=new Float32Array(this.p.length);
     this.light=new Float32Array(this.p.length/3).fill(1.04);
     this.soles=[...new Set(this.index)].map(j=>3*this.v[j]+1).filter(j=>this.p[j]<24);
     this.bones=data.bones; this.transforms=data.bones.map(()=>new Float32Array(12));
@@ -516,17 +517,17 @@ class Dancer {
     this.frame=this.ctx.createImageData(w,h);this.zbuf=new Float32Array(w*h);
     this.ratio=w/this.width;
   }
-  draw(scale,dx,dy){
-    const ratio=this.ratio;
+  draw(scale,dx,dy,hardware=false){
+    const ratio=hardware?1:this.ratio;
     scale*=ratio;dx*=ratio;dy*=ratio;
-    const {bones,pose,transforms:m,p,xyz,weights:w,normal,light}=this;
+    const {bones,pose,transforms:m,p,xyz,weights:w,normal,light,posedNormals:n}=this;
     for(let i=0;i<bones.length;i++){
       let b=bones[i],a=pose[i];
       matrix(m[i],b[1]<0?identity:m[b[1]],b[2],b[3],b[4],a[0],a[1],a[2],a[3],a[4],a[5]);
     }
     let left=dx,right=dx;
     for(let i=0,k=0;i<p.length;i+=3,k+=8){
-      const x=p[i],y=p[i+1],z=p[i+2];let a=0,b=0,c=0,lit=0;
+      const x=p[i],y=p[i+1],z=p[i+2];let a=0,b=0,c=0,lx=0,ly=0,lz=0;
       for(let j=0;j<4;j++){
         const g=w[k+4+j];if(!g)break;
         const t=m[w[k+j]];
@@ -535,11 +536,16 @@ class Dancer {
         c+=g*(x*t[8]+y*t[9]+z*t[10]+t[11]);
         if(normal){
           const nx=normal[i],ny=normal[i+1],nz=normal[i+2];
-          lit+=g*(-.10*(nx*t[0]+ny*t[1]+nz*t[2])+.15*(nx*t[4]+ny*t[5]+nz*t[6])+
-                  .17*(nx*t[8]+ny*t[9]+nz*t[10]));
+          lx+=g*(nx*t[0]+ny*t[1]+nz*t[2]);
+          ly+=g*(nx*t[4]+ny*t[5]+nz*t[6]);
+          lz+=g*(nx*t[8]+ny*t[9]+nz*t[10]);
         }
       }
-      if(normal)light[k>>3]=.91+lit/127;
+      if(normal){
+        const inv=1/sqrt(max(1,lx*lx+ly*ly+lz*lz));
+        n[i]=lx*inv;n[i+1]=ly*inv;n[i+2]=lz*inv;
+        if(!hardware)light[k>>3]=.91+(-.10*lx+.15*ly+.17*lz)*inv;
+      }else n[i+2]=1;
       xyz[i]=a*scale+dx;xyz[i+1]=dy-b*scale;xyz[i+2]=c*scale;
       left=min(left,xyz[i]);right=max(right,xyz[i]);
     }
@@ -551,6 +557,7 @@ class Dancer {
     for(let j=1;j<xyz.length;j+=3)xyz[j]+=this.offset;
     this.projection=scale/ratio;
     this.offset/=ratio;
+    if(hardware)return null;
     this.raster();
     return this.output;
   }
@@ -581,14 +588,222 @@ class Dancer {
           const dep=z+bz*s+cz*h,k=j*W+l;
           if(dep<=zbuf[k])continue;
           zbuf[k]=dep;
-          const q=(((floor(t+bt*s+ct*h)&(th-1))*tw)+(floor(u+bu*s+cu*h)&(tw-1)))*4;
           const brightness=base+lb*s+lc*h;
-          out[k*4]=tex[q]*brightness*R+r;out[k*4+1]=tex[q+1]*brightness*G+g;
-          out[k*4+2]=tex[q+2]*brightness*Blu+rim*78;out[k*4+3]=255;
+          const uf=u+bu*s+cu*h-.5,vf=t+bt*s+ct*h-.5,ui=floor(uf),vi=floor(vf);
+          const fx=uf-ui,fy=vf-vi,ux=(ui&(tw-1))*4,ux1=((ui+1)&(tw-1))*4;
+          const row=(vi&(th-1))*tw*4,next=((vi+1)&(th-1))*tw*4;
+          const q=row+ux,q1=row+ux1,q2=next+ux,q3=next+ux1;
+          const a0=(1-fx)*(1-fy)*brightness,a1=fx*(1-fy)*brightness,a2=(1-fx)*fy*brightness,a3=fx*fy*brightness;
+          out[k*4]=(tex[q]*a0+tex[q1]*a1+tex[q2]*a2+tex[q3]*a3)*R+r;
+          out[k*4+1]=(tex[q+1]*a0+tex[q1+1]*a1+tex[q2+1]*a2+tex[q3+1]*a3)*G+g;
+          out[k*4+2]=(tex[q+2]*a0+tex[q1+2]*a1+tex[q2+2]*a2+tex[q3+2]*a3)*Blu+rim*78;
+          out[k*4+3]=255;
         }
       }
     }
     this.ctx.putImageData(frame,0,0);
+  }
+}
+
+// The animation, projected hand trails and grounding share the same deformed
+// vertices on both render paths. One depth buffer serves the whole lineup.
+class StageRenderer {
+  constructor(host){
+    this.host=host;
+    this.canvas=canvasOf(2);
+    this.canvas.id='actors';
+    this.overlay=canvasOf(840);
+    this.overlay.id='flares';
+    this.front=this.overlay.getContext('2d');
+    this.resources=new Map();
+    const gl=this.gl=this.canvas.getContext('webgl',{
+      alpha:true,depth:true,antialias:true,premultipliedAlpha:true,
+      preserveDrawingBuffer:false,stencil:false
+    });
+    if(!gl||!this.front)throw Error('3D stage unavailable');
+    this.canvas.addEventListener('webglcontextlost',event=>{
+      event.preventDefault();
+      this.resources.clear();
+      this.disable();
+    });
+    this.canvas.addEventListener('webglcontextrestored',()=>{
+      try{this.setup()}catch{this.disable()}
+    });
+    this.setup();
+    host.append(this.canvas,this.overlay);
+  }
+  disable(){
+    this.active=false;
+    this.canvas.hidden=this.overlay.hidden=true;
+    this.host.dataset.renderer='cpu';
+    lastPaint=-1000;
+  }
+  setup(){
+    const gl=this.gl,pg=gl.createProgram();
+    const add=(type,source)=>{
+      const shader=gl.createShader(type);
+      gl.shaderSource(shader,source);
+      gl.compileShader(shader);
+      if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));
+      gl.attachShader(pg,shader);
+      gl.deleteShader(shader);
+    };
+    add(gl.VERTEX_SHADER,`
+      attribute vec3 position;
+      attribute vec3 normal;
+      attribute vec2 uv;
+      attribute vec4 paint;
+      uniform vec4 placement;
+      uniform float layer;
+      varying mediump vec2 coord;
+      varying mediump vec3 direction;
+      varying lowp vec4 color;
+      void main(){
+        vec2 screen=placement.xy+position.xy*placement.zw;
+        gl_Position=vec4(screen.x/210.0-1.0,1.0-screen.y/210.0,layer-position.z/2200.0,1.0);
+        coord=uv;
+        direction=normal;
+        color=paint;
+      }`);
+    add(gl.FRAGMENT_SHADER,`
+      precision mediump float;
+      uniform sampler2D atlas;
+      uniform float legacy;
+      varying mediump vec2 coord;
+      varying mediump vec3 direction;
+      varying lowp vec4 color;
+      void main(){
+        vec3 n=direction*inversesqrt(max(dot(direction,direction),0.001));
+        vec3 albedo=texture2D(atlas,coord,-0.48).rgb*color.rgb;
+        float lit=0.91+dot(n,vec3(-0.10,0.15,0.17));
+        float shade=color.a*(1.0-legacy);
+        float rim=1.0-abs(n.z);
+        vec3 edge=mix(vec3(.30,.12,.30),vec3(.075,.24,.32),smoothstep(-.25,.25,n.x));
+        float shine=max(0.0,dot(n,vec3(-.32,.39,.861)));
+        shine*=shine;shine*=shine;shine*=shine;shine*=shine;
+        vec3 rgb=albedo*(1.0+shade*(lit-1.0)+legacy*.04);
+        rgb+=shade*(rim*rim*edge*.80+shine*vec3(.026,.021,.018));
+        gl_FragColor=vec4(rgb,1.0);
+      }`);
+    for(const [i,key] of ['position','normal','uv','paint'].entries())gl.bindAttribLocation(pg,i,key);
+    gl.linkProgram(pg);
+    if(!gl.getProgramParameter(pg,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(pg));
+    gl.useProgram(pg);
+    this.place=gl.getUniformLocation(pg,'placement');
+    this.layer=gl.getUniformLocation(pg,'layer');
+    this.legacy=gl.getUniformLocation(pg,'legacy');
+    this.aniso=gl.getExtension('EXT_texture_filter_anisotropic');
+    gl.uniform1i(gl.getUniformLocation(pg,'atlas'),0);
+    gl.enable(gl.DEPTH_TEST);
+    gl.clearColor(0,0,0,0);
+    for(let i=0;i<4;i++)gl.enableVertexAttribArray(i);
+    this.active=true;
+    this.canvas.hidden=this.overlay.hidden=false;
+    this.host.dataset.renderer='webgl';
+    lastPaint=-1000;
+  }
+  release(d){
+    const asset=this.resources.get(d);
+    if(!asset)return;
+    for(const item of asset.textures)this.gl.deleteTexture(item);
+    for(const item of asset.buffers)this.gl.deleteBuffer(item);
+    this.resources.delete(d);
+  }
+  prepare(d){
+    const gl=this.gl;
+    const asset={textures:[],buffers:[],runs:[]};
+    this.resources.set(d,asset);
+    for(const m of d.maps){
+      const tex=gl.createTexture();
+      asset.textures.push(tex);
+      gl.bindTexture(gl.TEXTURE_2D,tex);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,m.width,m.height,0,gl.RGBA,gl.UNSIGNED_BYTE,m.data);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      if(this.aniso)gl.texParameterf(gl.TEXTURE_2D,this.aniso.TEXTURE_MAX_ANISOTROPY_EXT,2);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
+    // Share positions except where either UVs or face paint actually differ.
+    const slots=new Map(),points=[],uv=[],paint=[],idx=new Uint16Array(d.index.length);
+    const rgba=new Uint32Array(d.color.buffer,d.color.byteOffset,d.color.length/4);
+    let run;
+    for(let i=0;i<idx.length;i++){
+      const f=Math.floor(i/3),corner=d.index[i],key=corner*4294967296+rgba[f];
+      let j=slots.get(key);
+      if(j===undefined){
+        j=points.length;
+        if(j>65535)throw Error('3D vertex limit');
+        slots.set(key,j);
+        points.push(d.v[corner]*3);
+        uv.push(d.uv[corner*2],1-d.uv[corner*2+1]);
+        paint.push(rgba[f]);
+      }
+      idx[i]=j;
+      if(!run||run.slot!==d.material[f]){
+        run={slot:d.material[f],start:2*i,count:0};asset.runs.push(run);
+      }
+      run.count++;
+    }
+    const buffer=(view,target=gl.ARRAY_BUFFER,usage=gl.STATIC_DRAW)=>{
+      const id=gl.createBuffer();
+      asset.buffers.push(id);
+      gl.bindBuffer(target,id);gl.bufferData(target,view,usage);
+      return id;
+    };
+    asset.points=new Uint32Array(points);
+    asset.stream=new Float32Array(points.length*6);
+    asset.dynamic=buffer(asset.stream.byteLength,gl.ARRAY_BUFFER,gl.DYNAMIC_DRAW);
+    asset.uv=buffer(new Float32Array(uv));
+    asset.colors=buffer(new Uint32Array(paint));
+    asset.tris=buffer(idx,gl.ELEMENT_ARRAY_BUFFER);
+    if(gl.getError()!==gl.NO_ERROR)throw Error('3D asset upload failed');
+  }
+  begin(size){
+    if(!this.active)return false;
+    const gl=this.gl;
+    if(gl.isContextLost()){this.disable();return false}
+    try{
+      if(this.canvas.width!==size){
+        this.canvas.width=this.canvas.height=size;
+        gl.viewport(0,0,size,size);
+      }
+      if(gl.drawingBufferWidth!==size||gl.drawingBufferHeight!==size)throw Error('3D buffer size');
+      for(const d of troupe)if(!this.resources.has(d))this.prepare(d);
+      gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+      this.front.setTransform(2,0,0,2,0,0);
+      this.front.clearRect(0,0,420,420);
+      return true;
+    }catch(e){
+      console.warn(e.message);
+      for(const d of this.resources.keys())this.release(d);
+      this.disable();
+      return false;
+    }
+  }
+  draw(d,x,y,sx,sy,depth){
+    const gl=this.gl,asset=this.resources.get(d);
+    const {points,stream}=asset,p=d.xyz,n=d.posedNormals;
+    for(let i=0,j=0;i<points.length;i++){
+      const k=points[i];
+      stream[j++]=p[k];stream[j++]=p[k+1];stream[j++]=p[k+2];
+      stream[j++]=n[k];stream[j++]=n[k+1];stream[j++]=n[k+2];
+    }
+    gl.uniform4f(this.place,x,y,sx,sy);
+    gl.uniform1f(this.layer,depth);
+    gl.uniform1f(this.legacy,d.normal?0:1);
+    gl.bindBuffer(gl.ARRAY_BUFFER,asset.dynamic);
+    gl.bufferSubData(gl.ARRAY_BUFFER,0,stream);
+    gl.vertexAttribPointer(0,3,gl.FLOAT,false,24,0);
+    gl.vertexAttribPointer(1,3,gl.FLOAT,false,24,12);
+    gl.bindBuffer(gl.ARRAY_BUFFER,asset.uv);
+    gl.vertexAttribPointer(2,2,gl.FLOAT,false,0,0);
+    gl.bindBuffer(gl.ARRAY_BUFFER,asset.colors);
+    gl.vertexAttribPointer(3,4,gl.UNSIGNED_BYTE,true,0,0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,asset.tris);
+    for(const run of asset.runs){
+      gl.bindTexture(gl.TEXTURE_2D,asset.textures[run.slot]);
+      gl.drawElements(gl.TRIANGLES,run.count,gl.UNSIGNED_SHORT,run.start);
+    }
   }
 }
 
@@ -597,6 +812,20 @@ const mix=(a,b,v)=>a+(b-a)*v;
 const smooth=t=>t*t*(3-2*t);
 const troupe=[];
 let lead=0,lastPaint=-1000;
+let stageRenderer;
+function setupStage(){
+  const host=$('stage');
+  host.dataset.renderer='cpu';
+  try{stageRenderer=new StageRenderer(host)}
+  catch(e){console.warn('Using canvas stage:',e.message)}
+}
+function stageDensity(){
+  const scale=parseFloat($('game').style.getPropertyValue('--scale'))||1;
+  return clamp(Math.ceil((window.devicePixelRatio||1)*scale),2,3);
+}
+function rasterScale(side){
+  return (side?.625:1)*stageQuality*(stageDensity()>2?2.15:1.52);
+}
 // Change only the offscreen raster size. Keep the beat clock, floor and hand
 // trails in stage units, with hysteresis to avoid reallocating on isolated spikes.
 let stageQuality=1,heavyFrames=0,lightFrames=0;
@@ -656,6 +885,7 @@ async function prepareCast(){
   const valid=saved.length===3&&new Set(saved).size===3&&saved.every(code=>CAST.some(c=>c.code===code));
   const codes=valid?saved:['3003','3005','2007'];
   troupe.push(...await Promise.all(codes.map(loadDancer)));
+  setupStage();
   refreshCastUI();
 }
 async function chooseDancer(slot,code){
@@ -670,6 +900,7 @@ async function chooseDancer(slot,code){
     if(play||i!==castIndex(slot))return;
     const old=troupe[i].output;
     if(old)old.width=old.height=0;
+    stageRenderer?.release(troupe[i]);
     troupe[i]=next;
   }
   persist('troupe',troupe.map(d=>d.code).join(','));
@@ -816,7 +1047,8 @@ function perform(d,r,side){
     hand[0]=.23*sin(TAU*(b-.13))*amount;
   }
   d.jump=(bounce+(style==='skip'?12*free*(1-down)**2:0))*(slow?.86:1);
-  const resolution=(side?.625:1)*stageQuality;
+  if(r.hardware)return d.draw((d.motion.size||354)/d.motion.height,d.width/2,d.floorY,true);
+  const resolution=rasterScale(side);
   d.resize(Math.round(d.width*resolution),Math.round(d.height*resolution));
   return d.draw((d.motion.size||354)/d.motion.height,d.width/2,d.floorY);
 }
@@ -825,25 +1057,34 @@ function paintStage(now,beat,running,slow,freeze=false){
   lastPaint=now;
   const started=performance.now();
   const r=rhythmAt(beat,running,slow);
-  const c=$('cast').getContext('2d');
-  c.setTransform(2,0,0,2,0,0);c.clearRect(0,0,420,420);
+  const density=stageDensity();
+  const size=Math.round(420*density*(.5+.5*stageQuality));
+  r.hardware=stageRenderer?.begin(size)||false;
+  const cast=$('cast'),backing=r.hardware?840:420*density;
+  if(cast.width!==backing)cast.width=cast.height=backing;
+  const c=cast.getContext('2d');
+  c.setTransform(backing/420,0,0,backing/420,0,0);c.clearRect(0,0,420,420);
   stageLights(c,r);
-  const stretch=clamp(420/parseFloat($('game').style.getPropertyValue('--top')),.94,1.05);
+  // Counter the background's nonuniform scaling while leaving room for the HUD.
+  const heightRatio=parseFloat($('game').style.getPropertyValue('--top'))/420;
+  const stretch=1/heightRatio,fit=clamp((339*heightRatio-78)/255,0,1);
   for(const side of [-1,1,0]){
     const d=troupe[(lead+side+3)%3];
     const frame=perform(d,r,side);
-    const feet=side?311:365,scale=side?d.sideScale:.705;
+    const feet=side?311:365,scale=(side?d.sideScale:.705)*fit;
     let x=210+side*d.sideX;
     // The legacy mesh retains vertices from hidden props. New rigs contain
     // only drawn geometry, so a wide sleeve can be kept inside the wings.
     if(side&&d.motion.size)x=clamp(x,3+d.leftReach*scale,417-d.rightReach*scale);
-    const y=feet-d.jump*(side?.60:1);
+    const y=feet+1-d.jump*(side?.60:1);
     c.save();c.translate(x,feet);
-    c.fillStyle='#11082599';c.beginPath();c.ellipse(0,1,(side?43:67)-d.jump*.42,side?5:9,0,0,TAU);c.fill();
+    c.fillStyle='#11082599';c.beginPath();c.ellipse(0,1,((side?43:67)-d.jump*.42)*fit,side?5:9,0,0,TAU);c.fill();
     c.restore();
     traceHands(c,d,x,y,scale,stretch,r,side);
-    c.drawImage(frame,x-d.width/2*scale,y-d.floorY*scale*stretch+1,d.width*scale,d.height*scale*stretch);
-    if(!side)leadLights(c,d,r);
+    const left=x-d.width/2*scale,top=y-d.floorY*scale*stretch;
+    if(r.hardware)stageRenderer.draw(d,left,top,scale,scale*stretch,side===-1?.6:side?0:-.6);
+    else c.drawImage(frame,left,top,d.width*scale,d.height*scale*stretch);
+    if(!side)leadLights(r.hardware?stageRenderer.front:c,d,r);
   }
   $('rays').style.opacity=.32+.20*r.mid+.18*r.pulse+.10*r.level;
   $('leds').style.opacity=.45+r.high*.38+.14*r.pulse;
