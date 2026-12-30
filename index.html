@@ -500,9 +500,17 @@ class Dancer {
     this.material=data.mat?readBytes(data.mat):new Uint8Array(this.index.length/3).fill(1);
     this.color=data.color?readBytes(data.color):new Uint8Array(this.index.length/3*4).fill(255);
     this.normal=data.normal?new Int8Array(readBytes(data.normal).buffer):null;
+    if(!this.normal)this.drawn=new Set(Array.from(this.index,i=>this.v[i]));
     this.posedNormals=new Float32Array(this.p.length);
     this.light=new Float32Array(this.p.length/3).fill(1.04);
-    this.soles=[...new Set(this.index)].map(j=>3*this.v[j]+1).filter(j=>this.p[j]<24);
+    // Anchor to actual shoe and toe weights. Oversized hands, skirts and
+    // weapons can also lie within 24 units of the floor in the bind pose.
+    const shoe=new Set();
+    data.bones.forEach(([name,parent],i)=>{
+      if(/(?: |_)(?:Foot|Toe\d*)$/.test(name)||shoe.has(parent))shoe.add(i);
+    });
+    this.soles=[...new Set(this.index)].map(j=>this.v[j])
+      .filter(v=>shoe.has(this.weights[v*8])&&this.p[3*v+1]<24).map(v=>3*v+1);
     this.bones=data.bones; this.transforms=data.bones.map(()=>new Float32Array(12));
     this.pose=data.bones.map(()=>new Float32Array(6));
     this.names={};
@@ -547,14 +555,27 @@ class Dancer {
         if(!hardware)light[k>>3]=.91+(-.10*lx+.15*ly+.17*lz)*inv;
       }else n[i+2]=1;
       xyz[i]=a*scale+dx;xyz[i+1]=dy-b*scale;xyz[i+2]=c*scale;
-      left=min(left,xyz[i]);right=max(right,xyz[i]);
+      if(!this.drawn||this.drawn.has(i/3)){
+        left=min(left,xyz[i]);right=max(right,xyz[i]);
+      }
     }
-    this.leftReach=(dx-left)/ratio;this.rightReach=(right-dx)/ratio;
     // Keep the planted shoe on the deck. The intentional jump arc is added separately.
     let floorPoint=-Infinity;
     for(const k of this.soles)floorPoint=max(floorPoint,xyz[k]);
     this.offset=Number.isFinite(floorPoint)?dy-floorPoint:0;
-    for(let j=1;j<xyz.length;j+=3)xyz[j]+=this.offset;
+    for(let j=1;j<xyz.length;j+=3){
+      const y=xyz[j]+this.offset;
+      if(y<=dy){xyz[j]=y;continue}
+      // Long cloth and pendants hitting the deck fold outwards instead of
+      // dragging the planted shoe up or passing through the stage.
+      const fold=y-dy,radial=xyz[j-1]-dx,depth=xyz[j+1];
+      const spread=.72*fold/sqrt(radial*radial+depth*depth+scale*scale*16);
+      xyz[j]=dy;
+      xyz[j-1]+=radial*spread;
+      xyz[j+1]+=depth*spread;
+      left=min(left,xyz[j-1]);right=max(right,xyz[j-1]);
+    }
+    this.leftReach=(dx-left)/ratio;this.rightReach=(right-dx)/ratio;
     this.projection=scale/ratio;
     this.offset/=ratio;
     if(hardware)return null;
@@ -807,6 +828,344 @@ class StageRenderer {
   }
 }
 
+// Four counts of contact marks, eight half-count upper-body keys. These are
+// original dance phrases. The same clock drives the band meter and the steps.
+const Choreo=(()=>{
+  // Elevation, forward sweep, elbow curl, forearm sweep and wrist release.
+  const arms={
+    low:[-1.15,.21,.18,.15,-.12], hang:[-1.26,.04,.26,.17,.11],
+    back:[-.88,-.41,.69,.24,.24], hip:[-1.09,.24,1.30,.98,-.21],
+    tuck:[-.83,.61,1.48,.82,-.19], guard:[-.54,.77,1.34,.46,.16],
+    hook:[-.06,.94,1.03,.77,.23], jab:[.06,1.23,.09,.16,.08],
+    cross:[-.43,1.20,.46,.62,-.22], fan:[-.44,.03,.18,.20,-.30],
+    reach:[.03,.04,.12,.13,.20], wing:[.30,.19,-.38,.27,-.16],
+    ray:[.81,.19,.09,.09,.15], crown:[1.05,.12,.26,.26,-.21],
+    arc:[.65,.41,.65,.28,.34], frame:[.06,.37,1.24,.19,.30],
+    sweep:[-.08,.74,.36,.39,-.35], scoop:[-.92,.84,.55,.74,.08],
+    wave:[.47,.27,.18,.31,-.28], drop:[-.31,.15,-.52,.31,-.20]
+  };
+  // Two arm shapes plus chest turn, side bend and forward pitch (radians).
+  const keys={
+    down:['low','low',0,0,.22], open:['fan','fan',0,0,-.09],
+    gather:['scoop','scoop',0,0,.12], lift:['arc','arc',0,0,-.13],
+    burst:['ray','ray',0,0,-.09], elbows:['guard','guard',0,0,.17],
+    roll:['sweep','sweep',0,0,.02], spread:['wing','wing',0,0,-.04],
+    wind:['back','guard',.33,.14,.20], strike:['jab','hip',-.47,-.12,.22],
+    pull:['guard','low',.16,-.21,.09], fold:['cross','tuck',-.32,-.10,.19],
+    cut:['sweep','back',-.27,.12,.08], side:['reach','hip',.24,-.14,-.03],
+    point:['ray','low',.18,.23,-.09], high:['crown','fan',.22,.18,-.07],
+    curve:['arc','drop',-.05,.26,-.04], lead:['wave','back',.30,-.19,-.05],
+    soft:['wing','low',.21,-.11,0], trail:['fan','hang',-.12,.16,.12],
+    wrap:['tuck','scoop',-.35,-.15,.12], frame:['frame','hip',.12,-.14,.03],
+    swing:['scoop','back',-.32,.06,.20], tap:['hip','hang',.05,-.15,.14],
+    flex:['hook','drop',-.13,-.20,.10], sky:['ray','reach',.08,.04,-.11]
+  };
+  // A minus sign mirrors a complete pose. Positive leg widths step outward,
+  // negative widths close the trailing foot. Values are relative to leg length.
+  const phrases={
+    groove:['pull swing -pull -swing flex cut -flex gather',
+      [.06,-.025,.08,-.02],[0,.06,-.03,.05],.13,.12],
+    drive:['strike pull -strike -pull elbows wind cut -wind',
+      [.11,.05,.02,.12],[.10,-.09,.08,-.06],.15,.15],
+    slide:['side soft trail wrap -side -soft -trail -wrap',
+      [.18,-.13,-.13,.18],[.03,-.05,-.05,.03],.08,.095],
+    fan:['high curve soft trail -high -curve -soft -trail',
+      [.09,.02,.02,.09],[.07,-.05,-.04,.08],.09,.065],
+    float:['open soft lead sky lift -sky -lead -soft',
+      [.06,-.04,-.04,.06],[0,.11,.01,-.06],.095,.045],
+    skate:['lead wind -lead -wind frame tap -frame -tap',
+      [.15,.16,-.11,.02],[-.08,.07,.15,-.08],.22,.095],
+    pop:['fold elbows -fold down burst frame -frame gather',
+      [-.05,.06,.14,.12],[.10,-.08,-.02,.08],.18,.17],
+    ripple:['swing roll spread -curve -trail down gather curve',
+      [.10,-.06,-.06,.10],[.02,.06,.10,-.05],.07,.105],
+    stomp:['wind strike -wind -strike down elbows spread fold',
+      [.13,.13,.03,.08],[.06,-.04,-.10,.13],.15,.19],
+    hop:['point pull -point -pull open sky -sky roll',
+      [.08,.10,-.07,-.04],[.07,.01,.11,-.04],.25,.115],
+    glide:['trail swing -soft -lead -high -curve spread roll',
+      [.14,-.09,-.09,.12],[-.07,.08,.03,-.06],.095,.06],
+    break:['cut flex -cut -flex gather down burst -side',
+      [.015,-.07,.09,.09],[.13,.01,-.05,-.07],.14,.145]
+  };
+  for(const p of Object.values(phrases))p[0]=p[0].split(' ').map(token=>{
+    const flip=token[0]==='-',s=flip?-1:1,k=keys[flip?token.slice(1):token];
+    return [k[2]*s,k[3]*s,k[4],...arms[k[flip?1:0]],...arms[k[flip?0:1]]];
+  });
+  const order={
+    take:'groove drive slide pop skate break hop drive',
+    ballad:'glide float ripple fan glide ripple float fan',
+    high:'drive skate stomp pop break hop drive slide',
+    stars:'slide glide hop fan groove skate pop hop',
+    stay:'skate hop groove slide pop break skate drive',
+    acoustic:'groove slide glide ripple skate fan slide groove',
+    night:'pop groove skate drive hop slide stomp break',
+    moon:'float fan glide ripple fan slide float glide'
+  };
+  for(const name in order)order[name]=order[name].split(' ');
+  const mod=(n,m)=>((n%m)+m)%m;
+  function phrase(song,bar,style,side){
+    const seq=order[song.art]||order[song.bpm<100?'moon':'night'];
+    const part=sectionAt(song,max(0,8*floor(bar/2)));
+    // A shared chorus and individual fills keep the three silhouettes related.
+    const n=mod(bar+part*2,8);
+    if((bar&3)===3&&song.bpm>=95){
+      if(style==='float')return phrases.fan;
+      if(style==='stomp')return phrases.stomp;
+      if(style==='skip')return phrases.hop;
+      if(style==='punch')return phrases.drive;
+    }
+    if(side&&(bar&3)===1)return phrases[song.bpm<100?'glide':'slide'];
+    return phrases[seq[n]];
+  }
+  function keyAt(song,i,style,side){
+    return phrase(song,floor(i/8),style,side)[0][mod(i,8)];
+  }
+  function track(song,b,style,side){
+    const q=b*2,i=floor(q),f=q-i;
+    const a=keyAt(song,i-1,style,side),p=keyAt(song,i,style,side);
+    const r=keyAt(song,i+1,style,side),z=keyAt(song,i+2,style,side);
+    const f2=f*f,e=f2*(3-2*f),v=.43*f*(1-f)*(1-f),w=.43*f2*(f-1);
+    // Through-tangents keep the elbow moving as the chest reverses.
+    return j=>p[j]+(r[j]-p[j])*e+v*(r[j]-a[j])+w*(z[j]-p[j]);
+  }
+  function contact(song,n,style,side){
+    const phrase4=phrase(song,floor(n/4),style,side),i=mod(n,4);
+    return [phrase4[1][i],phrase4[2][i],phrase4[3],phrase4[4]];
+  }
+  function travel(song,b,s,style,side){
+    // One planted foot, one travelling foot. Double support brackets each
+    // downbeat. Foot placement stays fixed during weight transfer.
+    const even=s>0?0:1;
+    const n=floor((b-even+.15)/2)*2+even;
+    const p=contact(song,n,style,side),q=contact(song,n+2,style,side);
+    const u=clamp((b-n-1.01)/.84),k=smooth(u),air=sin(Math.PI*u)**2;
+    return [mix(p[0],q[0],k),mix(p[1],q[1],k)+air*.065,air*mix(p[2],q[2],k),air];
+  }
+  // The bind skeletons have different tibia lengths, ankle angles and stance.
+  // Solve in the pelvis's pre-spin space, then express each bone in its parent.
+  function segment(upper,lower){
+    const x=lower[2]-upper[2],y=lower[3]-upper[3],z=lower[4]-upper[4];
+    const length=Math.hypot(x,y,z);
+    return [x/length,y/length,z/length,length];
+  }
+  function rig(d){
+    const bone=joint=>d.bones[d.pose.indexOf(joint)];
+    d.hipPivot=bone(d.names.Pelvis);
+    d.pelvisFrame=new Float32Array(12);
+    for(const leg of d.limbs){
+      leg.hip=bone(leg.thigh);
+      leg.ankle=bone(leg.foot);
+      leg.upper=segment(leg.hip,bone(leg.calf));
+      leg.lower=segment(bone(leg.calf),leg.ankle);
+      leg.length=leg.upper[3]+leg.lower[3];
+      leg.m1=new Float32Array(12);
+      leg.m2=new Float32Array(12);
+      leg.m3=new Float32Array(12);
+      leg.pad=new Float32Array(3);
+    }
+    return d.limbs[0].length;
+  }
+  function aim(out,bind,x,y,z){
+    const inv=1/Math.hypot(x,y,z);
+    x*=inv;y*=inv;z*=inv;
+    const i=bind[1]*z-bind[2]*y,j=bind[2]*x-bind[0]*z,k=bind[0]*y-bind[1]*x;
+    const w=1/max(.0001,1+bind[0]*x+bind[1]*y+bind[2]*z);
+    out[0]=1-w*(j*j+k*k);out[1]=w*i*j-k;out[2]=w*i*k+j;
+    out[4]=w*i*j+k;out[5]=1-w*(i*i+k*k);out[6]=w*j*k-i;
+    out[8]=w*i*k-j;out[9]=w*j*k+i;out[10]=1-w*(i*i+j*j);
+  }
+  function relative(out,p,q){
+    // Euler convention of matrix() is Rz Ry Rx. Use P-transpose times Q.
+    const a=p[0]*q[0]+p[4]*q[4]+p[8]*q[8],b=p[1]*q[0]+p[5]*q[4]+p[9]*q[8];
+    const c=p[2]*q[0]+p[6]*q[4]+p[10]*q[8],d=p[2]*q[1]+p[6]*q[5]+p[10]*q[9];
+    const e=p[2]*q[2]+p[6]*q[6]+p[10]*q[10];
+    out[0]=Math.atan2(d,e);out[1]=Math.atan2(-c,Math.hypot(a,b));out[2]=Math.atan2(b,a);
+  }
+  function plant(d,turn,softness){
+    const root=d.names.Pelvis,hip=d.hipPivot,m=d.pelvisFrame;
+    matrix(m,identity,hip[2],hip[3],hip[4],root[0],root[1],root[2],root[3],0,root[5]);
+    let floorY=root[4];
+    for(const leg of d.limbs){
+      const h=leg.hip,p=leg.pad;
+      for(let i=0;i<3;i++){
+        const j=4*i;
+        p[i]-=m[j]*h[2]+m[j+1]*h[3]+m[j+2]*h[4]+m[j+3];
+      }
+      const limit=p[1]+sqrt(max(0,(leg.length*.992)**2-p[0]*p[0]-p[2]*p[2]));
+      const delta=limit-floorY;
+      floorY+=(delta-sqrt(delta*delta+softness*softness))*.5;
+    }
+    root[4]=floorY;
+    for(const leg of d.limbs){
+      const {pad:p,upper:a,lower:b,m1,m2,m3}=leg;
+      const x=p[0],y=p[1]-floorY,z=p[2],len=Math.hypot(x,y,z);
+      const nx=x/len,ny=y/len,nz=z/len;
+      const along=(a[3]*a[3]-b[3]*b[3]+len*len)/(2*len);
+      const outward=leg.sign*.28,proj=outward*nx+nz;
+      const radius=sqrt(max(0,a[3]*a[3]-along*along)/max(.0001,1+outward*outward-proj*proj));
+      const kx=nx*along+radius*(outward-nx*proj),ky=ny*(along-radius*proj),kz=nz*along+radius*(1-nz*proj);
+      aim(m1,a,kx,ky,kz);aim(m2,b,x-kx,y-ky,z-kz);
+      relative(leg.thigh,m,m1);relative(leg.calf,m1,m2);
+      matrix(m3,identity,0,0,0,leg.pitch,leg.yaw,leg.bank,0,0,0);
+      relative(leg.foot,m2,m3);
+    }
+    // Turn about the vertical stage axis after solving, so an inclined
+    // pelvis cannot tilt the floor during a pirouette.
+    if(turn){
+      const t=cos(turn),s=sin(turn);
+      for(let column=0;column<3;column++){
+        const x=m[column],z=m[8+column];
+        m[column]=t*x+s*z;m[8+column]=t*z-s*x;
+      }
+      relative(root,identity,m);
+    }
+  }
+  const signals=[[.67,.14,.11],[.21,.28,.33],[.91,.06,.14],[.04,.04,.11]];
+  function pose(d,r,side){
+    const song=current(),p=d.names,root=p.Pelvis,{style,hair}=d.motion;
+    const gliding=style==='float',light=style==='skip',heavy=style==='stomp',sharp=style==='punch';
+    const speed=r.slow?.72:1;
+    const hold=1-r.closing,energy=r.dynamics??r.energy;
+    const drive=hold*(.76+.28*energy)*(side?.91:1);
+    const len=d.legLength||(d.legLength=rig(d));
+    const {kind,dir}=r;
+    const u=clamp(r.progress),arc=kind?sin(Math.PI*u)**2:0;
+    const spinning=kind===2||kind===4||kind===6,kicking=kind===1||kind===4;
+    const jumping=kind===3||kind===6;
+    const spin=spinning?TAU*dir*smooth(clamp((u-.08)/.85)):0;
+    const air=jumping?sin(Math.PI*clamp((u-.16)/.68))**1.35:0;
+    const compress=jumping?sin(Math.PI*clamp(u/.27))**2+sin(Math.PI*clamp((u-.71)/.29))**2:0;
+    const wave=kind===5?sin(Math.PI*clamp((u-.11*(side+1))/.77))**2:0;
+    const show=r.echo&&r.last?r.impulse:0,point=(r.sign||0)*show;
+    const groove=drive*(1-.68*arc);
+    // The lead initiates the movement. The wings follow with a slight delay.
+    const b=r.b-(side?(side<0?.062:.098):0);
+    // A two-count finish on the last pair of a phrase. A slow number
+    // unwinds to the front, a fast number follows through on the next one.
+    // Reserve the entire follow-the-leader mode for its own timed signals.
+    const sectionBeat=mod(b,16),mirror=mod(floor(b/16),2)?-1:1;
+    const turnTime=clamp((sectionBeat-13.92)/1.99);
+    const flourish=r.echo||b<0?0:sin(Math.PI*turnTime)**2;
+    const release=!r.echo&&b>=0&&(!r.slow||gliding)&&!heavy;
+    const flourishAngle=release?TAU*smooth(turnTime):1.10*flourish;
+    const stepBeat=mod(b,8),scoop=sin(Math.PI*clamp((stepBeat-1.54)/1.44))**2;
+    const openSide=sin(Math.PI*clamp((stepBeat-4.51)/1.87))**2;
+    const pivot=(.52*scoop-.59*openSide)*mirror*drive*(1-show)*(1-arc);
+    const swing=sin(Math.PI*(b+.34)),off=sin(Math.PI*(b-.04));
+    const rock=sin(Math.PI*b*.5),roll=sin(Math.PI*(b-.18)*.5);
+    const liftBeat=.5-.5*cos(TAU*(b-.10));
+    const impact=(1-liftBeat)**(heavy?2.2:1.4);
+    const rhythm=sin(TAU*(b-.16)),rise=sin(TAU*(b-.26));
+    const hit=(r.hit??.45)*energy*speed;
+    const bendKey=track(song,b+.028,style,side);
+    const shoulder=track(song,b-.035,style,side);
+    const elbow=track(song,b-(gliding?.17:.115),style,side);
+    const wrist=track(song,b-(gliding?.27:.19),style,side);
+    const right=travel(song,b,1,style,side),left=travel(song,b,-1,style,side);
+    const leftWeight=clamp(.5-.5*swing);
+    const lateral=(1-leftWeight)*right[0]-leftWeight*left[0];
+    const A=floor(b),deep=mix(contact(song,A,style,side)[3],contact(song,A+1,style,side)[3],smooth(b-A));
+    const squash=deep*(heavy?1.17:light?.83:1)*(.69+.41*hit)*speed;
+    // The pelvis leads each step. The counter-swing travels up the spine.
+    root[0]=(.026+.058*impact*speed)*drive;
+    root[1]=(.14*off+.09*roll-.24*bendKey(0))*groove;
+    root[2]=(-.076*swing-.04*roll+.036*rhythm*speed)*groove+.13*air*dir;
+    root[3]=len*((.11*swing+.45*lateral+.052*rock)*groove+.085*dir*arc+.042*point);
+    root[4]=-len*(.026+(.025+squash*impact+.018*(1+rise))*drive+.12*compress+.033*(r.prepare||0));
+    root[5]=len*((right[1]+left[1])*.23-.047*impact)*groove;
+    p.Spine1[0]=((bendKey(2)+.074*rhythm+.035*impact)*speed-.052)*groove-.21*wave+.16*compress-.12*air;
+    p.Spine1[1]=(bendKey(0)+.14*sin(Math.PI*(b-.21))+(sharp?.12:.06)*impact*swing)*groove
+      -.17*point-.31*dir*arc;
+    p.Spine1[2]=(bendKey(1)-.069*off+.05*roll)*groove-.15*point+.33*dir*(kicking?arc:0)+.17*wave;
+    p.Head[0]=(.096*sin(TAU*(b-.25))*speed-.56*p.Spine1[0]-.04)*drive-.13*air;
+    p.Head[1]=-.74*(root[1]+p.Spine1[1])+.19*point+.14*roll*groove+.18*dir*arc;
+    p.Head[2]=-.54*p.Spine1[2]+(.082*sin(Math.PI*(b-.36))+.047*roll)*groove+.06*r.closing;
+    for(const leg of d.limbs){
+      const {sign:s,arm,fore,hand,ankle,hip,length:L}=leg;
+      const foot=s>0?right:left;
+      const sideKick=kicking&&s===dir?arc:0;
+      const tuck=air*(s===dir?1:.48);
+      const stride=groove*(heavy?.77:light?1.12:1);
+      const float=foot[2]*stride*speed*(heavy?1.05:1.40)+.12*foot[3]*openSide*drive;
+      const width=max(.096,s*(ankle[2]-hip[2])/L+.045);
+      leg.pad[0]=hip[2]+s*L*(width+foot[0]*stride+.044*foot[3]+.53*sideKick+.09*tuck);
+      leg.pad[1]=ankle[3]+L*(float+.38*sideKick+.25*tuck);
+      leg.pad[2]=ankle[4]+L*(foot[1]*stride+.16*sideKick+.14*tuck);
+      leg.pitch=.95*float+.21*tuck-.25*sideKick;
+      leg.yaw=s*(.075+.20*foot[3]*groove+.32*sideKick);
+      leg.bank=s*(.07*foot[3]*groove+.34*sideKick);
+      const j=s>0?3:8,active=r.sign===s;
+      let height=shoulder(j),reach=shoulder(j+1),curl=elbow(j+2),forward=elbow(j+3);
+      const delay=sin(TAU*(b-.125*s));
+      // Elbows lag the shoulders. Soft sleeves draw arcs, gauntlets recoil,
+      // and light characters carry a running counter-swing into the next step.
+      if(gliding){
+        height+=.23*s*roll+.12*off;curl-=.18*rhythm;reach+=.085*rock;
+      }else if(sharp){
+        reach+=.17*impact*max(0,s*swing);curl-=.14*impact;
+      }else if(light){
+        height+=.15*delay;curl+=.22*foot[3];forward+=.12*off*s;
+      }else if(heavy){
+        height-=.18*impact;curl+=.21*impact;reach+=.12*rhythm;
+      }
+      height+=.09*rhythm*speed;curl+=.14*rise*speed;
+      const fill=side?(.78+.13*cos(Math.PI*b/4)):.99;
+      height=mix(-.47,height,fill);
+      if(r.echo&&r.last){
+        const signal=signals[((r.last.figure||0)+(r.last.idx||0))%4];
+        height=mix(height,active?signal[0]:-1.04,show);
+        reach=mix(reach,active?signal[1]:.36,show);
+        curl=mix(curl,active?signal[2]:.64,show);
+        forward=mix(forward,.1,show);
+      }else if(active){
+        const accent=r.impulse*.28;
+        height+=accent*(1-.6*height);reach+=accent*.18;
+      }
+      const flair=kind===5?wave:arc;
+      const flare=jumping?1.04:spinning?-.065:kicking?(s===dir?.77:-.58):.98;
+      height=mix(height,flare,flair);
+      reach=mix(reach,spinning?.40:.16,flair);
+      curl=mix(curl,spinning?.91:.21,flair);
+      forward=mix(forward,.21,flair);
+      height=mix(height,s===mirror?.93:-.32,flourish);
+      curl=mix(curl,.63,flourish);reach=mix(reach,.37,flourish);
+      height=mix(height,s===1?.88:-.94,r.closing);
+      // Long forearms need room to clear the floor on low, weighted beats.
+      if(d.code==='3009'||d.code==='3006'||d.code==='2006'){
+        height=max(height,d.code==='2006'?-.69:-.78);
+        curl+=.62*smooth(clamp(-height));
+      }
+      arm[2]=s*(d.motion.arm+clamp(height,-1.38,1.32));
+      arm[1]=-s*clamp(reach,-.43,1.44);
+      arm[0]=-.12+.14*off*speed*drive+.10*s*roll;
+      fore[2]=s*clamp(curl,-.53,1.78);
+      fore[1]=-s*clamp(forward,.02,1.15);
+      hand[2]=s*(wrist(j+4)+.19*sin(TAU*(b-.27))*speed+.17*roll*gliding)*(1-.8*show)+.31*arc;
+      hand[0]=.27*rise*speed*drive+.15*rock;
+      hand[1]=-.20*s*sin(Math.PI*(b-.4))*drive;
+      const clav=p[(s>0?'L ':'R ')+'Clavicle'];
+      if(clav){
+        clav[2]=s*(.075*arm[2]*s+.056*rhythm+.047*s*roll)*drive;
+        clav[1]=-s*.11*reach;
+      }
+    }
+    plant(d,spin+pivot+mirror*flourishAngle,len*.009);
+    for(let i=0;i<hair.length;i++){
+      const lock=d.pose[hair[i]],delay=b-.09*(i+1);
+      lock[2]=(.15*cos(Math.PI*delay)+.105*sin(TAU*(delay-.16))*speed)*drive-.21*arc*dir;
+      lock[0]=.09*sin(TAU*delay)*drive+.16*air;
+    }
+    for(const [joint,s,follow] of d.hems){
+      const panel=d.pose[joint],height=s===1?right[2]:s===-1?left[2]:.1*liftBeat;
+      panel[0]=-follow*(.13*impact*drive+height*1.55*drive+(s===dir||!s?.66*air+.41*arc:0));
+      panel[2]=-.085*off*drive+.09*dir*arc;
+    }
+    d.jump=air*31+(spinning?arc*4:0)+(light?6:1.8)*liftBeat**2*speed*groove;
+  }
+  return {pose};
+})();
+
 const clamp=(v,a=0,b=1)=>max(a,min(b,v));
 const mix=(a,b,v)=>a+(b-a)*v;
 const smooth=t=>t*t*(3-2*t);
@@ -841,18 +1200,6 @@ function sampleStageCost(ms){
 const danceLevel=()=>min(3,floor((play?.combo||0)/4));
 const finishers=['踏拍','侧踢','回旋','腾跃','旋风踢','波浪步','凌空转'];
 function clearTrails(){for(const d of troupe)if(d)d.traces=[[],[]];lastPaint=-1000}
-const moves=[
- // Shoulder elevation, forward swing and elbow bend on the active arm, then on the resting arm.
- [ .86,.30,.29, -.85,.50,.45],
- [ .16,.77,.90, -.68,.25,.95],
- [ .05,.20,.22,  .05,.20,.22],
- [-.81,.55,1.35,-.9,.55,1.35],
- [1.06,.14,.18, .65,.26,.36],
- [-.45,.99,.88,-.45,.99,.88],
- [ .38,.30,.72,-.45,.28,.22],
- [-.93,.25,.31,-.7,.38,.55]
-];
-const phrases=[[0,1,0,1,2,3,0,7],[6,6,4,3,1,7,4,5],[2,5,2,5,0,0,3,4],[1,3,6,0,5,2,4,7]];
 const castIndex=slot=>(lead+[0,2,1][slot])%3;
 const layoutCodes=()=>[0,1,2].map(slot=>troupe[castIndex(slot)]?.code);
 async function loadDancer(code){
@@ -911,149 +1258,37 @@ function rhythmAt(b,running,slow){
   const song=current(),t=timeAt(song,b),phase=b-floor(b);
   const music=running||preview,echo=running&&mode===2;
   const accent=play?.accent,age=accent?b-beatAt(song,accent.at):9;
-  const impulse=age<0?0:smooth(clamp((age+.018)/.118))*(1-smooth(clamp((age-.24)/.61)));
+  const impulse=age<0?0:smooth(clamp(age/(echo?.21:.16)))*(1-smooth(clamp((age-(echo?.38:.17))/(echo?.52:.32))));
   const sign=accent?.sign||0;
-  const special=echo&&play.special;
-  const progress=special?clamp(b-beatAt(song,special.at)):1;
+  const special=echo&&(play.special||play.landing);
+  const nextCall=echo&&play.calls[play.call];
+  const until=nextCall?beatAt(song,nextCall.at)-b:9;
+  const prepare=until>0?sin(Math.PI*clamp(until/.36))**2:0;
+  const progress=special?clamp((b-beatAt(song,special.at))/(special.span||1)):1;
   const kind=progress<1?special.kind:0;
   const level=echo?danceLevel():0;
   const bass=music?bandAt(song,t,0):.55,mid=music?bandAt(song,t,1):.55,high=music?bandAt(song,t,2):.3;
   const closing=music&&song.end?smooth(clamp((b-song.end+.75)/1.7)):0;
   const pulse=Math.exp(-phase*6)*(.37+bass*.46+high*.42)*(1-closing);
   const energy=clamp(.22+.48*bass+.4*mid+.22*high);
+  // Use a wider envelope than the lighting to avoid twitching between transients.
+  const bassAt=dt=>bandAt(song,t+dt,0);
+  const dynamics=music?clamp(.40+.12*mid+.096*(bassAt(-.16)+bassAt(-.08)+bass+bassAt(.08)+bassAt(.16))):.76;
+  const a=clamp(2*b,0,max(0,(song.accents?.length||0)-1)),i=floor(a);
+  const hit=song.accents?mix(+song.accents[i],+(song.accents[i+1]??song.accents[i]),smooth(a-i))/9:.58;
   return {b,t,phase,impulse,sign,kind,progress,level,bass,mid,high,pulse,energy,closing,slow,echo,
-    last:accent,dir:special?.sign||1,run:running,style:song.art};
+    last:accent,dir:special?.sign||1,run:running,style:song.art,hit,prepare,dynamics};
 }
 function perform(d,r,side){
-  const {slow,kind,level,sign,impulse,energy,dir,closing}=r;
-  const p=d.names,root=p.Pelvis;
-  const b=r.b-(side?.052:0),bar=floor(b/8),phase=(bar%4+4)%4;
-  const step=sin(Math.PI*(b+.46)),sway=sin(Math.PI*(b+.27)),swing=cos(Math.PI*b);
-  const down=.5+.5*cos(TAU*b);
-  const amount=(slow?.80:1)*(.66+.34*energy)*(1-closing);
-  const accent=impulse*amount, cue=sign*accent;
-  const u=clamp(r.progress-(side?.046:0)),arc=kind?sin(Math.PI*u):0;
-  const power=arc*arc;
-  const spin=kind===2||kind===4||kind===6;
-  const air=kind===3||kind===6;
-  const sweep=kind===1||kind===4;
-  const turn=spin?TAU*smooth(clamp((u-.05)/.86))*dir*(side===-1?-1:1):0;
-  const wave=kind===5?sin(Math.PI*clamp((u-.14*(side+1))/.72))**2:0;
-  const launch=clamp((u-.10)/.79),flight=air?4*launch*(1-launch):0;
-  const load=air?max(0,cos(TAU*u))**2:0;
-  const dirLift=sweep?power:0;
-  const bounce=air?flight*27:(spin?arc*5:0);
-  const section=sectionAt(current(),max(0,floor(b)));
-  const swayWidth=(slow?10:7)+level*1.4;
-  const groove=clamp(r.b>=0?.12+.88*energy:.5);
-  const cross=(level>0&&r.echo)?sin(Math.PI*b*.5)*.24*amount:0;
-  // The feet are grounded in mesh space after skinning. Jumps lift the entire pose.
-  root[0]=.06*down*amount+.12*load;
-  root[1]=.25*step*amount+turn+cross+cue*.13*(1-arc);
-  root[2]=-.048*sway*amount-.08*cue+.13*dir*flight+.12*wave;
-  root[3]=amount*(swayWidth*sway+dir*(air?5:9)*power)+cue*5;
-  root[4]=0;
-  p.Spine1[0]=(-.065+.125*down)*amount+.15*load-.19*wave-.08*flight;
-  p.Spine1[1]=.26*swing*amount-.14*cue-.33*dir*power*(spin?1:.35);
-  p.Spine1[2]=-.175*sway*amount-.135*cue+.26*dir*dirLift-.24*wave+.09*closing;
-  p.Head[0]=.10*sin(TAU*(b+.16))*amount-.14*flight-.105*wave;
-  p.Head[1]=-.23*step*amount+.25*cue+.33*dir*sin(TAU*u)*power;
-  p.Head[2]=.118*sin(Math.PI*(b+.05))*amount+.055*(d.code==='1009'?-1:1)-.20*dir*dirLift;
-  const {style,hair}=d.motion;
-  for(let i=0;i<hair.length;i++){
-    const lock=d.pose[hair[i]],delay=b-.06*i;
-    lock[2]=(.18*cos(Math.PI*delay)+.11*sin(TAU*(delay-.12)))*amount-.23*power*dir;
-    lock[0]=.09*sin(TAU*delay)*amount+.13*flight;
-  }
-  for(const [joint,s,follow] of d.hems){
-    const panel=d.pose[joint],lift=s?max(0,-s*step)**2:step*step;
-    const raised=s===0||s===dir;
-    panel[0]=-follow*(.12*down*amount+.39*lift*amount+(raised?.68*flight+.43*dirLift:0));
-    panel[2]=-.07*swing*amount+.08*dir*power+(s&&raised?s*.28*dirLift:0);
-  }
-  // Keep the call-and-response silhouettes and finishers readable. Between
-  // cues give each group its own weight transfer and arm/foot phrasing.
-  const free=amount*(1-power)*(1-clamp(impulse*1.35));
-  const hit=free*down*down,roll=sin(Math.PI*b*.5);
-  if(style==='punch'){
-    p.Spine1[1]+=.29*hit*step;
-    p.Spine1[0]+=.12*hit;
-  }else if(style==='float'){
-    p.Spine1[2]+=.11*roll*free;
-    root[1]+=.24*roll*free;
-  }else if(style==='skip'){
-    root[2]+=.105*swing*free;
-    p.Head[2]-=.13*step*free;
-  }else if(style==='stomp'){
-    p.Spine1[0]+=.15*hit;
-    p.Spine1[1]-=.22*step*free;
-    root[3]+=.032*d.motion.height*step*free;
-  }
-  function armPose(n,s,j){
-    const sectionIdx=(floor(n/8)+section%3+8)%4,idx=(n%8+8)%8;
-    const a=r.run?phrases[sectionIdx][idx]:phrases[0][idx];
-    const active=(n%2===0?1:-1)*(side<0&&sectionIdx===1?-1:1);
-    return moves[a][(s===active?0:3)+j];
-  }
-  const edge=floor(b+.51),blend=smooth(clamp((b+.51-edge-.05)/.60));
-  for(const {sign:s,arm,fore,hand,thigh,calf,foot} of d.limbs){
-    const active=sign===s;
-    const lift=max(0,-s*step)**2*amount;
-    const sideKick=dir===s?dirLift:0;
-    const knee=flight*(s===dir?.96:.21);
-    const kick=lift*((phase===2?.54:.27)+level*.074)+sideKick*.36+knee;
-    const bend=(.15+.33*down+.33*lift)*amount+.18*load+(style==='stomp'?.17*hit:0);
-    const open=(.085+lift*.22+sideKick*.97+flight*.22)*s;
-    thigh[0]=-bend-kick;
-    thigh[1]=s*.13*lift+sideKick*s*.45;
-    thigh[2]=open-.107*sway*amount-.055*cue+cross*.28;
-    calf[0]=max(0,bend*2+kick*.29+flight*.47-sideKick*.53);
-    calf[2]=-.06*s*lift;
-    foot[0]=-bend+.21*lift+.19*flight-.27*sideKick;
-    foot[2]=-thigh[2]*.72;
-    const get=j=>mix(armPose(edge-1,s,j),armPose(edge,s,j),blend);
-    let height=get(0)*amount,reach=get(1)*amount,elbow=get(2)*amount;
-    if(style==='punch'){
-      const jab=hit*max(0,s*step);
-      height=mix(height,.05,jab);reach=mix(reach,1.18,jab);elbow=mix(elbow,.06,jab);
-    }else if(style==='float'){
-      height=mix(height,.34+.65*s*roll,free*.65);
-      elbow+=free*.19*(1+s*cos(Math.PI*b*.5));
-    }else if(style==='skip'){
-      const tuck=free*lift;
-      calf[0]+=.43*tuck;foot[0]+=.31*tuck;
-      height+=.36*tuck;elbow+=.41*tuck;
-    }else if(style==='stomp'){
-      height=mix(height,-.86,hit);elbow=mix(elbow,1.36,hit);
-      thigh[2]+=.075*free*s;
-    }
-    if(r.echo&&r.last){
-      const figure=(r.last.figure+r.last.idx+level)%4;
-      const strength=clamp(impulse*1.35);
-      // Both call and response point to the same screen side, even on milestone beats.
-      height=mix(height,active?[.66,.18,.95,.40][figure]:-.98,strength);
-      reach=mix(reach,active?[.12,.36,.16,.12][figure]:.45,strength);
-      elbow=mix(elbow,active?[.20,.08,.21,.38][figure]:.85,strength);
-    }else if(active)height=mix(height,.88,accent);
-    const flare=air?1.02:spin?-.06:sweep?(s===dir?.86:-.48):.88;
-    const flair=kind===5?wave:power;
-    height=mix(height,flare,flair);reach=mix(reach,spin?.60:.14,flair);
-    elbow=mix(elbow,spin?1.14:.13,flair);
-    height=mix(height,s===1?.86:-.87,closing);
-    arm[2]=s*(d.motion.arm+height-.075*down*amount);
-    arm[1]=-s*(reach+.13);arm[0]=-.12+.11*swing*amount;
-    fore[2]=s*elbow;fore[1]=-s*(.18+.15*groove);
-    hand[2]=-.16*s+.16*swing*amount+.32*s*power+(style==='float'?.41*free*sin(Math.PI*(b-.21)):0);
-    hand[0]=.23*sin(TAU*(b-.13))*amount;
-  }
-  d.jump=(bounce+(style==='skip'?12*free*(1-down)**2:0))*(slow?.86:1);
+  Choreo.pose(d,r,side);
   if(r.hardware)return d.draw((d.motion.size||354)/d.motion.height,d.width/2,d.floorY,true);
   const resolution=rasterScale(side);
   d.resize(Math.round(d.width*resolution),Math.round(d.height*resolution));
   return d.draw((d.motion.size||354)/d.motion.height,d.width/2,d.floorY);
 }
 function paintStage(now,beat,running,slow,freeze=false){
-  if(troupe.length!==3||freeze||now-lastPaint<(running?21:39))return;
+  const interval=stageRenderer?.active?(running?15:30):(running?21:39);
+  if(troupe.length!==3||freeze||now-lastPaint<interval)return;
   lastPaint=now;
   const started=performance.now();
   const r=rhythmAt(beat,running,slow);
@@ -1075,7 +1310,7 @@ function paintStage(now,beat,running,slow,freeze=false){
     let x=210+side*d.sideX;
     // The legacy mesh retains vertices from hidden props. New rigs contain
     // only drawn geometry, so a wide sleeve can be kept inside the wings.
-    if(side&&d.motion.size)x=clamp(x,3+d.leftReach*scale,417-d.rightReach*scale);
+    if(side)x=clamp(x,3+d.leftReach*scale,417-d.rightReach*scale);
     const y=feet+1-d.jump*(side?.60:1);
     c.save();c.translate(x,feet);
     c.fillStyle='#11082599';c.beginPath();c.ellipse(0,1,((side?43:67)-d.jump*.42)*fit,side?5:9,0,0,TAU);c.fill();
@@ -1619,6 +1854,8 @@ function hitLight(n,t){
   play.accent={at:t,sign:n.lane<play.lanes/2?-1:1,figure:n.figure,idx:n.idx};
 }
 function breakChain(){
+  // A miss resets the combo immediately but lets an already airborne dancer land.
+  if(play.special)play.landing=play.special;
   play.combo=0;play.special=null;play.accent=null;
 }
 function mark(n,rank,now){
@@ -1633,7 +1870,10 @@ function mark(n,rank,now){
   if(mode===2&&n.idx===3&&play.combo>=4){
     const tier=danceLevel();
     const kind=tier<3?tier:[3,4,5,6][(floor(play.combo/4)-3)%4];
-    play.special={at,kind,sign:n.lane?1:-1};
+    const next=play.calls[play.call];
+    const span=next?clamp(beatAt(play.song,next.at)-beatAt(play.song,at),.6,1):1;
+    play.special={at,kind,sign:n.lane?1:-1,span};
+    play.landing=null;
     play.flourishes++;
   }
   play.fx.push({lane:n.lane,at,perfect:rank==='perfect',chain:play.combo});
