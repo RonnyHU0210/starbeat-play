@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MiniGame · 游戏大厅</title>
+<meta name="theme-color" content="#84ddfc">
+<meta name="description" content="选一款小游戏，直接开玩。打圆牌 3D 排位赛、王者挑战和星拍舞台。">
+<link rel="icon" href="pad.svg" type="image/svg+xml">
+<style>
+*{box-sizing:border-box}
+:root{--ink:#222540;--rim:3px solid var(--ink);--gold:#ffda48;color:var(--ink);font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;font-weight:750}
+body{margin:0;min-height:100vh;min-height:100svh;overflow-x:hidden;background:linear-gradient(178deg,#80d9ff,#b8efff 58%,#fff6d8);isolation:isolate}
+body:before{content:"";position:fixed;inset:0;background:radial-gradient(#0472ab19 1.4px,transparent 1.7px) 0 0/14px 14px;mask-image:linear-gradient(#000,transparent 80%);z-index:-3}
+.sky{position:fixed;inset:auto 0 0;width:100%;z-index:-2;pointer-events:none;height:48vh}
+a,button{color:inherit;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;text-decoration:none;font:inherit}
+button{background:none;padding:0;border:0}
+a:focus-visible,button:focus-visible{outline:4px solid #0065ff;outline-offset:4px}
+svg{display:block}
+header{margin:auto;max-width:1370px;display:flex;align-items:center;justify-content:space-between;padding:max(24px,env(safe-area-inset-top)) clamp(20px,5vw,64px) 0}
+.brand{font:1000 italic clamp(25px,2.5vw,36px)/1 Arial,sans-serif;display:flex;align-items:center;letter-spacing:-.065em;text-shadow:0 2px white;-webkit-text-stroke:1px currentColor}
+.brand img{width:1.72em;margin-right:.23em;transform:rotate(-9deg)}
+#share{display:flex;align-items:center;gap:8px;background:#fffefeeb;padding:.62em 1.05em;border:2.5px solid var(--ink);box-shadow:0 3px 0 var(--ink);border-radius:30px;font-size:15px;font-weight:850}
+#share svg{width:1.2em}
+main{width:min(1044px,89vw);margin:clamp(22px,5vh,70px) auto 0;padding-bottom:max(45px,env(safe-area-inset-bottom))}
+h1{position:relative;display:flex;justify-content:center;align-items:center;gap:.38em;font-size:clamp(40px,4vw,65px);font-weight:1000;margin:0 0 .70em;line-height:1.35;letter-spacing:.03em}
+h1 span{position:relative;display:block;transform:rotate(-2deg) skew(-6deg);color:white;-webkit-text-stroke:.145em var(--ink);paint-order:stroke fill;filter:drop-shadow(0 .09em var(--ink))}
+h1 b{color:var(--gold)}
+h1 svg{width:.85em;height:.98em}
+h1 svg:last-child{transform:scaleX(-1) translateY(-8%)}
+.games{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(22px,3vw,40px)}
+article{position:relative;display:flex;flex-direction:column;min-width:0;border:var(--rim);border-radius:28px;box-shadow:0 7px 0 var(--ink),0 18px 28px #245b9020;background:#fffdf6}
+.art{display:block;border-radius:24px 24px 0 0;overflow:hidden;border-bottom:var(--rim);background:var(--tint)}
+.art img{display:block;width:100%;aspect-ratio:1.7;object-fit:cover;transition:transform .3s ease-out}
+.info{padding:clamp(18px,2.2vw,28px);display:flex;flex-direction:column;flex:1}
+.row,.actions{display:flex;align-items:center;gap:12px}
+.row{justify-content:space-between}
+h2{font-size:clamp(26px,2.35vw,34px);margin:0;font-weight:1000;line-height:1.12;letter-spacing:-.025em}
+.row .count{display:flex;align-items:center;gap:5px;font-size:14px;font-weight:800;color:#585875;white-space:nowrap}
+.count svg{width:1.48em}
+.info p{font-size:clamp(14px,1.24vw,17px);line-height:1.65;color:#5d5b73;margin:10px 0 21px;font-weight:550}
+.actions{margin-top:auto}
+.action{display:flex;justify-content:center;align-items:center;gap:8px;min-height:52px;font-size:clamp(16px,1.4vw,20px);font-weight:950;flex:1;border:2.5px solid var(--ink);border-radius:16px;background:var(--tint);color:var(--fg,var(--ink));box-shadow:inset 0 -5px 0 var(--shade),0 3px 0 var(--ink);padding:0 6px 3px;white-space:nowrap}
+.action svg{width:1.1em;height:1.1em}
+.action.hard{flex:.83;background:#fff4e6;--shade:#ffd2ac;color:#a1321e;font-size:clamp(15px,1.26vw,18px)}
+#discs{--tint:#ffda42;--shade:#f9a82c}
+#stage{--tint:#7852ee;--shade:#5933c0;--fg:white}
+.recent{position:absolute;top:14px;left:14px;display:none;pointer-events:none;align-items:center;gap:5px;padding:6px 10px;font-size:13px;color:white;background:#252239eb;border-radius:14px;border:1px solid #ffffff80}
+.recent:before{content:"";width:8px;height:8px;border-radius:100%;background:#68ffc6}
+.last .recent{display:flex}
+dialog{position:fixed;min-width:min(92vw,320px);max-width:min(92vw,380px);color:inherit;background:#fffdf6;border:var(--rim);box-shadow:0 7px 0 var(--ink);border-radius:25px;padding:28px;text-align:center}
+dialog::backdrop{background:#101433aa;backdrop-filter:blur(4px)}
+dialog h2{font-size:23px}
+dialog p{font-size:14px;font-weight:500;margin:10px auto 0}
+dialog img{width:220px;max-width:100%;display:block;margin:15px auto 20px}
+#close{position:absolute;right:13px;top:12px;font-size:24px;width:34px;height:34px;line-height:1}
+#copy{width:100%;--tint:#ffda42;--shade:#f9a82c;font-size:16px;min-height:43px}
+#plain{font-size:14px;width:100%;padding:8px}
+@media(hover:hover){
+ .action:hover,#share:hover{filter:brightness(1.06);transform:translateY(-2px)}
+ .art:hover img{transform:scale(1.045)}
+}
+#share:active,.action:active{transform:translateY(3px);box-shadow:inset 0 -2px 0 #0001}
+@media(max-height:760px) and (min-width:761px){
+ main{width:min(970px,86vw,136vh);margin-top:6px} h1{font-size:42px;margin-bottom:24px} header{padding-top:16px}
+ .info{padding:17px 22px 22px}.info p{margin:7px 0 14px} .action{min-height:45px}
+}
+@media(max-width:930px){
+ main{width:93vw}.info{padding:17px}.actions{gap:8px}.action{gap:5px}
+}
+@media(max-width:760px){
+ header{padding:16px 5vw 0;padding-top:max(env(safe-area-inset-top),16px)}
+ #share{font-size:13px;padding:.5em .86em;gap:5px}
+ main{width:min(90vw,462px);margin-top:19px}
+ h1{font-size:clamp(29px,7.8vw,41px);margin-bottom:20px}
+ .games{grid-template-columns:1fr;gap:23px}
+ article{border-radius:21px;box-shadow:0 5px var(--ink)}
+ .art{border-radius:17px 17px 0 0}
+ .art img{aspect-ratio:2.13;object-position:50% 49%}
+ .info{padding:13px 15px 16px}
+ h2{font-size:23px}.info p{font-size:13px;margin:5px 0 11px}
+ .row .count{font-size:12px}.action{min-height:43px;border-radius:13px;font-size:16px}
+ .action.hard{font-size:14px}.recent{font-size:11px;left:9px;top:9px}
+}
+@media(max-width:355px){.info{padding:12px}.info p{font-size:12px}.action{font-size:14px}.action.hard{font-size:13px}}
+@media(prefers-reduced-motion:reduce){.art img{transition:none}}
+</style>
+</head>
+<body>
+<svg class="sky" viewBox="0 0 1440 460" preserveAspectRatio="none" aria-hidden="true">
+ <path fill="#ffffff9c" d="M0 19Q78 14 120 85Q235 42 282 146Q382 117 441 183Q541 144 605 243Q747 156 818 227Q920 120 1050 173Q1110 69 1237 120Q1320 20 1440 50V460H0Z"/>
+ <path fill="#fffdf0" d="M0 138Q97 110 139 229Q202 177 292 246Q390 199 465 339Q593 265 706 337Q797 254 915 294Q1026 179 1168 264Q1223 155 1324 200Q1379 146 1440 162V460H0Z"/>
+</svg>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+ <symbol id="flair" viewBox="0 0 50 58"><path d="M30 2Q32 18 44 20Q32 25 32 37Q29 24 16 21Q29 17 30 2Z" fill="#ffdc30" stroke="#222540" stroke-width="3.3" stroke-linejoin="round"/><path d="M11 29Q12 38 21 40Q13 42 12 51Q10 42 3 40Q10 37 11 29Z" fill="white" stroke="#222540" stroke-width="2.6" stroke-linejoin="round"/></symbol>
+ <symbol id="play" viewBox="0 0 24 24"><path d="M5 4Q5 1 8 3L21 11Q23 12 21 14L8 22Q5 24 5 20Z" fill="currentColor"/></symbol>
+ <symbol id="person" viewBox="0 0 26 24"><circle cx="13" cy="7" r="4.9" fill="currentColor"/><path fill="currentColor" d="M4 21C4 10 22 10 22 21Z"/></symbol>
+</defs></svg>
+<header>
+ <div class="brand" aria-label="MiniGame 游戏大厅"><img src="pad.svg" alt="">MiniGame</div>
+ <button id="share" aria-haspopup="dialog"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M2 2h5v5H2ZM13 2h5v5h-5ZM2 13h5v5H2ZM12 11v3h3v4h4m-1-7v3m-7 2v3"/></svg>扫码分享</button>
+</header>
+<main>
+ <h1><svg aria-hidden="true"><use href="#flair"/></svg><span>今天玩<b>哪个？</b></span><svg aria-hidden="true"><use href="#flair"/></svg></h1>
+ <div class="games">
+  <article id="discs">
+   <a class="art" href="./disc/index.html" aria-label="打开打圆牌 3D 排位赛"><img src="discs.webp" alt="塞拉、胖飞龙与剑齿虎圆牌"></a>
+   <span class="recent">最近玩过</span>
+   <div class="info">
+    <div class="row"><h2>打圆牌 3D</h2><span class="count"><svg viewBox="0 0 32 24" fill="currentColor" aria-hidden="true"><circle cx="11" cy="7" r="5"/><circle cx="23" cy="8" r="4"/><path d="M2 21C2 10 20 10 20 21ZM22 21Q22 16 19 14Q29 12 30 21Z"/></svg>1–3 人</span></div>
+    <p>盯住金星，合圈出手。抢王牌还是搏连击？</p>
+    <div class="actions">
+     <a class="action" href="./disc/index.html"><svg aria-hidden="true"><use href="#play"/></svg>开始排位</a>
+     <a class="action hard" href="./disc/index.html?mode=king"><svg viewBox="0 0 24 24" stroke="currentColor" fill="#ffcd54" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 17 2 6l6 5 4-8 4 8 6-5-2 11ZM5 21h14"/></svg>王者挑战</a>
+    </div>
+   </div>
+  </article>
+  <article id="stage">
+   <a class="art" href="https://ronnyhu0210.github.io/starbeat-play/" aria-label="打开星拍舞台"><img src="stage.jpg" alt="霓虹舞台上的三位领舞角色"></a>
+   <span class="recent">最近玩过</span>
+   <div class="info">
+    <div class="row"><h2>星拍舞台</h2><span class="count"><svg viewBox="0 0 26 24" aria-hidden="true"><use href="#person"/></svg>单人</span></div>
+    <p>选出三位舞者，跟着节拍挑战四轨连击。</p>
+    <div class="actions"><a class="action" href="https://ronnyhu0210.github.io/starbeat-play/"><svg aria-hidden="true"><use href="#play"/></svg>进入舞台</a></div>
+   </div>
+  </article>
+ </div>
+</main>
+<dialog id="sharing" aria-labelledby="scanTitle">
+ <button id="close" aria-label="关闭">×</button><h2 id="scanTitle">手机扫码开玩</h2>
+ <p>分享 MiniGame 游戏大厅</p>
+ <img src="qr.svg" alt="游戏大厅二维码">
+ <button class="action" id="copy">复制大厅链接</button>
+ <input id="plain" readonly hidden aria-label="大厅链接">
+</dialog>
+<script>
+ const $=id=>document.getElementById(id);
+ const url='https://ronnyhu0210.github.io/starbeat-play/minigame/';
+ const modal=$('sharing');
+ $('share').onclick=()=>{ $('copy').textContent='复制大厅链接';modal.showModal() };
+ $('close').onclick=()=>modal.close();
+ modal.onclick=e=>{const b=modal.getBoundingClientRect();if(e.target===modal&&(e.clientY<b.top||e.clientY>b.bottom||e.clientX<b.left||e.clientX>b.right))modal.close()};
+ $('copy').onclick=async()=>{
+   try{await navigator.clipboard.writeText(url);$('copy').textContent='链接已复制'}
+   catch{const f=$('plain');f.hidden=false;f.value=url;f.select();$('copy').textContent='长按下方链接复制'}
+ };
+ const lastKey='minigame.last.v1';
+ document.querySelectorAll('article a').forEach(link=>link.addEventListener('click',()=>{
+   try{localStorage.setItem(lastKey,link.closest('article').id)}catch{}
+ }));
+ window.addEventListener('pageshow',()=>{
+   try{const last=localStorage.getItem(lastKey);document.querySelectorAll('article').forEach(a=>a.classList.toggle('last',a.id===last))}catch{}
+ });
+</script>
+</body></html>
